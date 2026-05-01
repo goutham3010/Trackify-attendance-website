@@ -8,11 +8,23 @@
  * 3. Loading Student Rosters and marking attendance
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
+import { AuthContext } from '../context/AuthContext';
 
-const API_URL = 'http://localhost:3000/api';
+const API_URL = import.meta.env.VITE_API_URL || '/api';
 
 function FacultyDashboard() {
+    const { currentUser } = useContext(AuthContext);
+
+    const getAuthHeaders = () => ({
+        'Authorization': `Bearer ${currentUser.token}`,
+        'Content-Type': 'application/json'
+    });
+
+    const getAuthHeadersGet = () => ({
+        'Authorization': `Bearer ${currentUser.token}`
+    });
+
     // State variables for our View System (Subjects vs Mark Attendance)
     const [activeTab, setActiveTab] = useState('subjects');
 
@@ -40,14 +52,30 @@ function FacultyDashboard() {
     const [historyRecords, setHistoryRecords] = useState([]);
     const [historyStudents, setHistoryStudents] = useState([]);
 
-    // Fetch Subjects on Load
+    // Results specific states
+    const [resultStudentId, setResultStudentId] = useState('');
+    const [resultSemester, setResultSemester] = useState('1');
+    const [resultSubjects, setResultSubjects] = useState([{ name: '', credits: 3, gradeLetter: 'S' }]);
+
+    // Fetch Subjects and Students on Load
     useEffect(() => {
         fetchSubjects();
+        fetchStudents();
     }, []);
+
+    const fetchStudents = async () => {
+        try {
+            const sRes = await fetch(`${API_URL}/users/students`, { headers: getAuthHeadersGet() });
+            const data = await sRes.json();
+            setStudents(Array.isArray(data) ? data : []);
+        } catch (e) {
+            console.error("Failed to load students", e);
+        }
+    };
 
     const fetchSubjects = async () => {
         try {
-            const res = await fetch(`${API_URL}/subjects`);
+            const res = await fetch(`${API_URL}/subjects`, { headers: getAuthHeadersGet() });
             const data = await res.json();
             setSubjects(data);
         } catch (error) {
@@ -61,7 +89,7 @@ function FacultyDashboard() {
         try {
             const res = await fetch(`${API_URL}/subjects`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders(),
                 body: JSON.stringify({ name: newSubName, target: parseInt(newSubTarget) })
             });
             if (res.ok) {
@@ -83,12 +111,12 @@ function FacultyDashboard() {
 
         try {
             // Get all students
-            const sRes = await fetch(`${API_URL}/users/students`);
+            const sRes = await fetch(`${API_URL}/users/students`, { headers: getAuthHeadersGet() });
             let allStudents = await sRes.json();
             if(!Array.isArray(allStudents)) allStudents = [];
             
             // Get already saved records for this subject
-            const rRes = await fetch(`${API_URL}/records?subjectId=${selectedSubId}`);
+            const rRes = await fetch(`${API_URL}/records?subjectId=${selectedSubId}`, { headers: getAuthHeadersGet() });
             let allRecords = await rRes.json();
             if(!Array.isArray(allRecords)) allRecords = [];
             
@@ -135,7 +163,7 @@ function FacultyDashboard() {
         try {
             const res = await fetch(`${API_URL}/records`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders(),
                 body: JSON.stringify({
                     subjectId: selectedSubId,
                     date: selectedDate,
@@ -154,10 +182,10 @@ function FacultyDashboard() {
     const handleLoadHistory = async () => {
         if (!historySubId) return alert("Please select a subject.");
         try {
-            const sRes = await fetch(`${API_URL}/users/students`);
+            const sRes = await fetch(`${API_URL}/users/students`, { headers: getAuthHeadersGet() });
             const allStudents = await sRes.json();
             
-            const rRes = await fetch(`${API_URL}/records?subjectId=${historySubId}`);
+            const rRes = await fetch(`${API_URL}/records?subjectId=${historySubId}`, { headers: getAuthHeadersGet() });
             let records = await rRes.json();
             if (!Array.isArray(records)) records = [];
             
@@ -165,6 +193,48 @@ function FacultyDashboard() {
             setHistoryRecords(records);
         } catch(error) {
             alert("Failed to load history.");
+        }
+    };
+
+    const handleAddResultSubjectRow = () => {
+        setResultSubjects([...resultSubjects, { name: '', credits: 3, gradeLetter: 'S' }]);
+    };
+
+    const handleResultSubjectChange = (index, field, value) => {
+        const newSubjects = [...resultSubjects];
+        newSubjects[index][field] = field === 'credits' ? Number(value) : value;
+        setResultSubjects(newSubjects);
+    };
+
+    const handleSaveResults = async () => {
+        if (!resultStudentId) return alert("Please select a student.");
+        
+        const gradeMap = { 'S': 10, 'A': 9, 'B': 8, 'C': 7, 'D': 6, 'E': 5, 'F': 0 };
+        const subjectsPayload = resultSubjects.filter(s => s.name.trim() !== '').map(s => ({
+            ...s,
+            gradePoint: gradeMap[s.gradeLetter] || 0
+        }));
+
+        if (subjectsPayload.length === 0) return alert("Please add at least one subject.");
+
+        try {
+            const res = await fetch(`${API_URL}/results`, {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: JSON.stringify({
+                    studentId: resultStudentId,
+                    semester: Number(resultSemester),
+                    subjects: subjectsPayload
+                })
+            });
+            if (res.ok) {
+                alert("Results saved successfully!");
+                setResultSubjects([{ name: '', credits: 3, gradeLetter: 'S' }]);
+            } else {
+                alert("Failed to save results.");
+            }
+        } catch (e) {
+            alert("Error saving results.");
         }
     };
 
@@ -180,6 +250,9 @@ function FacultyDashboard() {
                 </button>
                 <button className={`btn ${activeTab === 'history' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('history')}>
                     View Class History
+                </button>
+                <button className={`btn ${activeTab === 'results' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('results')}>
+                    Manage Results
                 </button>
             </div>
 
@@ -353,6 +426,80 @@ function FacultyDashboard() {
                     ) : (
                         historySubId && historyRecords.length === 0 && <p className="text-muted">No attendance history found for this subject.</p>
                     )}
+                </div>
+            )}
+
+            {/* View 4: Manage Results */}
+            {activeTab === 'results' && (
+                <div className="view active">
+                    <div className="glass-panel" style={{ padding: '20px', marginBottom: '30px' }}>
+                        <h3>Publish Semester Results</h3>
+                        
+                        <div style={{ display: 'flex', gap: '15px', alignItems: 'flex-end', marginTop: '20px', marginBottom: '20px' }}>
+                            <div className="form-group" style={{ margin: 0, flex: 2 }}>
+                                <label>Select Student</label>
+                                <select value={resultStudentId} onChange={e => setResultStudentId(e.target.value)}>
+                                    <option value="">-- Choose Student --</option>
+                                    {students.map(s => (
+                                        <option key={s._id} value={s._id}>{s.name} ({s.username})</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="form-group" style={{ margin: 0, flex: 1 }}>
+                                <label>Semester (1-8)</label>
+                                <input type="number" min="1" max="8" value={resultSemester} onChange={e => setResultSemester(e.target.value)} />
+                            </div>
+                        </div>
+
+                        <div style={{ marginTop: '30px' }}>
+                            <h4 style={{ marginBottom: '15px' }}>Subjects</h4>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                {resultSubjects.map((subject, idx) => (
+                                    <div key={idx} style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                                        <div className="form-group" style={{ margin: 0, flex: 3 }}>
+                                            <input 
+                                                type="text" 
+                                                placeholder="Subject Name" 
+                                                value={subject.name} 
+                                                onChange={e => handleResultSubjectChange(idx, 'name', e.target.value)} 
+                                            />
+                                        </div>
+                                        <div className="form-group" style={{ margin: 0, flex: 1 }}>
+                                            <input 
+                                                type="number" 
+                                                placeholder="Credits" 
+                                                value={subject.credits} 
+                                                onChange={e => handleResultSubjectChange(idx, 'credits', e.target.value)} 
+                                            />
+                                        </div>
+                                        <div className="form-group" style={{ margin: 0, flex: 1 }}>
+                                            <select 
+                                                value={subject.gradeLetter} 
+                                                onChange={e => handleResultSubjectChange(idx, 'gradeLetter', e.target.value)}
+                                            >
+                                                <option value="S">S (10)</option>
+                                                <option value="A">A (9)</option>
+                                                <option value="B">B (8)</option>
+                                                <option value="C">C (7)</option>
+                                                <option value="D">D (6)</option>
+                                                <option value="E">E (5)</option>
+                                                <option value="F">F (0)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            
+                            <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'space-between' }}>
+                                <button className="btn btn-outline" onClick={handleAddResultSubjectRow}>
+                                    + Add Subject
+                                </button>
+                                <button className="btn btn-primary" onClick={handleSaveResults}>
+                                    Save Semester Results
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             )}
         </div>

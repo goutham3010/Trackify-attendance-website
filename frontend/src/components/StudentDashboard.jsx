@@ -9,8 +9,9 @@
 
 import React, { useState, useEffect, useContext } from 'react';
 import { AuthContext } from '../context/AuthContext';
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 
-const API_URL = 'http://localhost:3000/api';
+const API_URL = import.meta.env.VITE_API_URL || '/api';
 
 function StudentDashboard() {
     const { currentUser } = useContext(AuthContext);
@@ -18,24 +19,37 @@ function StudentDashboard() {
     const [activeTab, setActiveTab] = useState('dashboard');
     const [subjects, setSubjects] = useState([]);
     const [records, setRecords] = useState([]);
+    const [academicResults, setAcademicResults] = useState([]);
 
     // Fetch data when component mounts
     useEffect(() => {
         const fetchStudentData = async () => {
             try {
+                const headers = {
+                    'Authorization': `Bearer ${currentUser.token}`,
+                    'Content-Type': 'application/json'
+                };
+
                 // 1. Fetch all subjects
-                const subRes = await fetch(`${API_URL}/subjects`);
+                const subRes = await fetch(`${API_URL}/subjects`, { headers });
                 const subData = await subRes.json();
                 setSubjects(subData);
 
                 // 2. Fetch specific records for just the logged in student
-                const recRes = await fetch(`${API_URL}/records?studentId=${currentUser._id}`);
+                const recRes = await fetch(`${API_URL}/records?studentId=${currentUser._id}`, { headers });
                 const recData = await recRes.json();
                 if (Array.isArray(recData)) {
                     setRecords(recData);
                 } else {
                     console.error("Backend returned non-array records", recData);
                     setRecords([]);
+                }
+
+                // 3. Fetch academic results
+                const resRes = await fetch(`${API_URL}/results?studentId=${currentUser._id}`, { headers });
+                const resData = await resRes.json();
+                if (Array.isArray(resData)) {
+                    setAcademicResults(resData);
                 }
             } catch (error) {
                 console.error("Failed to fetch student data:", error);
@@ -51,6 +65,19 @@ function StudentDashboard() {
     const totalClasses = totalAttended + totalMissed;
     const globalPercentage = totalClasses === 0 ? 100 : Math.round((totalAttended / totalClasses) * 100);
 
+    // Chart Data Preparation
+    const chartData = Array.isArray(subjects) ? subjects.map(sub => {
+        const subRecords = validRecords.filter(r => r.subjectId === sub._id);
+        const attended = subRecords.filter(r => r.status === 'present').length;
+        const missed = subRecords.filter(r => r.status === 'absent').length;
+        const subTotal = attended + missed;
+        const subPercentage = subTotal === 0 ? 100 : Math.round((attended / subTotal) * 100);
+        return {
+            subject: sub.name,
+            attendance: subPercentage,
+            target: sub.target || 75
+        };
+    }) : [];
 
     // Determine circular progress color
     let pColor = '#8a2be2';
@@ -61,6 +88,28 @@ function StudentDashboard() {
     // Timetable deterministic array helper
     const getTimetableDays = () => ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
     const timeSlots = ['09:00 AM - 10:00 AM', '10:00 AM - 11:00 AM', '11:15 AM - 12:15 PM', '12:15 PM - 1:00 PM', '1:00 PM - 2:00 PM', '2:00 PM - 3:00 PM', '3:10 PM - 4:10 PM'];
+
+    // Calculate SGPA and CGPA
+    let totalCreditsEarned = 0;
+    let totalGradePoints = 0;
+    
+    const resultsWithSGPA = academicResults.map(semResult => {
+        let semCredits = 0;
+        let semGradePoints = 0;
+        semResult.subjects.forEach(sub => {
+            const credits = sub.credits || 3;
+            semCredits += credits;
+            semGradePoints += (credits * sub.gradePoint);
+        });
+        const sgpa = semCredits > 0 ? (semGradePoints / semCredits).toFixed(2) : 0;
+        
+        totalCreditsEarned += semCredits;
+        totalGradePoints += semGradePoints;
+        
+        return { ...semResult, sgpa, semCredits };
+    });
+
+    const overallCGPA = totalCreditsEarned > 0 ? (totalGradePoints / totalCreditsEarned).toFixed(2) : 0;
 
     return (
         <div>
@@ -75,6 +124,9 @@ function StudentDashboard() {
                 </button>
                 <button className={`btn ${activeTab === 'history' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('history')}>
                     Attendance History
+                </button>
+                <button className={`btn ${activeTab === 'results' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setActiveTab('results')}>
+                    Academic Results
                 </button>
             </div>
 
@@ -114,6 +166,42 @@ function StudentDashboard() {
                                     <h3 style={{ fontSize: '24px' }}>{totalClasses}</h3>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    {/* Floating Graph View */}
+                    <div className="glass-panel" style={{ padding: '30px', marginBottom: '30px' }}>
+                        <h3 style={{ marginBottom: '20px' }}>Attendance Analytics</h3>
+                        <div style={{ width: '100%', height: '300px' }}>
+                            <ResponsiveContainer width="100%" height="100%">
+                                <LineChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" vertical={false} />
+                                    <XAxis dataKey="subject" stroke="rgba(255,255,255,0.5)" tick={{fill: 'rgba(255,255,255,0.7)', fontSize: 12}} />
+                                    <YAxis stroke="rgba(255,255,255,0.5)" tick={{fill: 'rgba(255,255,255,0.7)', fontSize: 12}} domain={[0, 100]} />
+                                    <Tooltip 
+                                        contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.9)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.1)', backdropFilter: 'blur(10px)', color: '#fff' }}
+                                        itemStyle={{ color: '#00d2d3' }}
+                                    />
+                                    <Line 
+                                        type="monotone" 
+                                        dataKey="attendance" 
+                                        stroke="#00d2d3" 
+                                        strokeWidth={3} 
+                                        dot={{ r: 6, fill: '#00d2d3', stroke: '#fff', strokeWidth: 2 }} 
+                                        activeDot={{ r: 8, fill: '#ff9f43', stroke: '#fff', strokeWidth: 2 }} 
+                                        name="Attendance %"
+                                    />
+                                    <Line 
+                                        type="monotone" 
+                                        dataKey="target" 
+                                        stroke="#ff4757" 
+                                        strokeWidth={2} 
+                                        strokeDasharray="5 5" 
+                                        dot={false} 
+                                        name="Target %"
+                                    />
+                                </LineChart>
+                            </ResponsiveContainer>
                         </div>
                     </div>
 
@@ -260,6 +348,56 @@ function StudentDashboard() {
                                     </div>
                                 );
                             })}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* View 4: Academic Results */}
+            {activeTab === 'results' && (
+                <div className="view active">
+                    <div className="glass-panel" style={{ padding: '30px', marginBottom: '30px', textAlign: 'center' }}>
+                        <h2 style={{ fontSize: '24px', color: 'var(--secondary)', marginBottom: '10px' }}>Cumulative Grade Point Average (CGPA)</h2>
+                        <div style={{ fontSize: '48px', fontWeight: 'bold', color: 'var(--primary)' }}>
+                            {overallCGPA}
+                        </div>
+                        <p className="text-muted" style={{ marginTop: '10px' }}>Total Credits Earned: {totalCreditsEarned}</p>
+                    </div>
+
+                    <h3 style={{ marginBottom: '20px' }}>Semester Breakdown</h3>
+                    {resultsWithSGPA.length === 0 ? (
+                        <p className="text-muted glass-panel" style={{ padding: '20px' }}>No academic results published yet.</p>
+                    ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                            {resultsWithSGPA.map((sem, idx) => (
+                                <div key={idx} className="glass-panel" style={{ padding: '20px' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '10px' }}>
+                                        <h4 style={{ fontSize: '20px', color: 'var(--secondary)' }}>Semester {sem.semester}</h4>
+                                        <div style={{ textAlign: 'right' }}>
+                                            <span style={{ display: 'block', fontSize: '18px', fontWeight: 'bold' }}>SGPA: {sem.sgpa}</span>
+                                            <span className="text-muted" style={{ fontSize: '12px' }}>Credits: {sem.semCredits}</span>
+                                        </div>
+                                    </div>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                                        <thead>
+                                            <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                                                <th style={{ padding: '8px' }}>Subject</th>
+                                                <th style={{ padding: '8px', textAlign: 'center' }}>Credits</th>
+                                                <th style={{ padding: '8px', textAlign: 'center' }}>Grade</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {sem.subjects.map((sub, sIdx) => (
+                                                <tr key={sIdx} style={{ borderBottom: '1px solid rgba(255,255,255,0.02)' }}>
+                                                    <td style={{ padding: '8px' }}>{sub.name}</td>
+                                                    <td style={{ padding: '8px', textAlign: 'center' }}>{sub.credits}</td>
+                                                    <td style={{ padding: '8px', textAlign: 'center', fontWeight: 'bold', color: 'var(--primary)' }}>{sub.gradeLetter}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ))}
                         </div>
                     )}
                 </div>

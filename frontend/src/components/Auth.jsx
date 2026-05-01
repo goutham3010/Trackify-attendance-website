@@ -8,8 +8,8 @@
 import React, { useState, useContext } from 'react';
 import { AuthContext } from '../context/AuthContext';
 
-// We point to our Express backend port (3000)
-const API_URL = 'http://localhost:3000/api';
+// We use VITE_API_URL or fallback to relative /api for Vercel
+const API_URL = import.meta.env.VITE_API_URL || '/api';
 
 function Auth() {
     // Bring in login function from Global Context
@@ -43,8 +43,8 @@ function Auth() {
             const data = await res.json();
             
             if (res.ok) {
-                // Trigger global login
-                login(data);
+                // Trigger global login with flattened user and token
+                login({ ...data.user, token: data.token });
             } else {
                 setErrorMsg(data.error || 'Invalid credentials');
             }
